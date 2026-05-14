@@ -1,0 +1,73 @@
+# Sample Log: Suspicious PowerShell Execution
+# Source: Microsoft-Windows-Sysmon/Operational (EID 1 — Process Create)
+# Captured during PowerShell encoded command simulation on 2025-10-14
+
+---
+
+Sysmon Event[1]:
+  TimeCreated: 2025-10-14T22:01:33.881Z
+  EventID: 1
+  Channel: Microsoft-Windows-Sysmon/Operational
+  Computer: WINDOWS-ENDPOINT
+
+  UtcTime: 2025-10-14 22:01:33.881
+  ProcessGuid: {a3c2b1d0-1234-6523-4400-000000000b00}
+  ProcessId: 4892
+  Image: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe
+  FileVersion: 10.0.19041.1
+  Description: Windows PowerShell
+  Product: Microsoft Windows Operating System
+  Company: Microsoft Corporation
+  OriginalFileName: PowerShell.EXE
+  CommandLine: powershell.exe -NoP -NonI -W Hidden -EncodedCommand JABzAD0ATgBlAHcALQBPAGIAagBlAGMAdAAgAEkATwAuAE0AZQBtAG8AcgB5AFMAdAByAGUAYQBtA==
+  CurrentDirectory: C:\Users\labuser\
+  User: WINDOWS-ENDPOINT\labuser
+  LogonGuid: {a3c2b1d0-8812-6523-3300-000000000000}
+  LogonId: 0x33
+  TerminalSessionId: 1
+  IntegrityLevel: Medium
+  Hashes: SHA256=DE96A6E69944335375DC1AC238336066889D9FFC7D73628EF4FE1B1848B0ADB,IMPHASH=9FA81A29D2B72F4A5AB3701DBDF36CB3
+  ParentProcessGuid: {a3c2b1d0-2211-6523-1100-000000000000}
+  ParentProcessId: 3876
+  ParentImage: C:\Windows\System32\cmd.exe
+  ParentCommandLine: "cmd.exe" /c powershell.exe -enc JABzAD0ATgBlA...
+
+---
+
+# Decoded CommandLine (Base64):
+# JABzAD0ATgBlAHcALQBPAGIAagBlAGMAdAAgAEkATwAuAE0AZQBtAG8AcgB5AFMAdAByAGUAYQBtA==
+# Decodes to: $s=New-Object IO.MemoryStream
+# (The beginning of a common PowerShell download cradle)
+
+---
+
+# Wazuh Alert Generated:
+{
+  "timestamp": "2025-10-14T22:01:34.102+0000",
+  "rule": {
+    "id": "100003",
+    "level": 12,
+    "description": "Suspicious PowerShell: encoded command or download cradle in process by WINDOWS-ENDPOINT\\labuser",
+    "groups": ["attack", "execution", "powershell", "windows"],
+    "mitre": { "id": ["T1059.001"], "tactic": ["Execution"] }
+  },
+  "agent": { "id": "001", "name": "windows-endpoint", "ip": "192.168.56.10" },
+  "data": {
+    "win": {
+      "eventdata": {
+        "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        "commandLine": "powershell.exe -NoP -NonI -W Hidden -EncodedCommand JABzAD0A...",
+        "user": "WINDOWS-ENDPOINT\\labuser",
+        "parentImage": "C:\\Windows\\System32\\cmd.exe",
+        "hashes": "SHA256=DE96A6E69944335375DC1AC238336066889D9FFC7D73628EF4FE1B1848B0ADB"
+      }
+    }
+  }
+}
+
+# Analysis notes:
+# - Four suspicious flags combined: -NoP, -NonI, -W Hidden, -EncodedCommand
+# - ParentImage is cmd.exe — not inherently suspicious, but worth noting
+# - SHA256 hash captured by Sysmon — can query VirusTotal for IOC enrichment
+# - Decoded payload is start of a download cradle — high severity is appropriate
+# - Next investigation step: decode full base64 string, check outbound connections

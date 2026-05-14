@@ -1,0 +1,177 @@
+<!--
+  Sysmon Configuration — SIEM Threat Detection Lab
+  Based on SwiftOnSecurity/sysmon-config with personal modifications
+  
+  Goal: Capture high-value security events without flooding the log channel
+  with noise from low-interest system activity.
+
+  Event IDs captured:
+    1  - Process Create
+    3  - Network Connection
+    5  - Process Terminated
+    7  - Image Loaded (DLL)
+    8  - CreateRemoteThread
+    10 - ProcessAccess
+    11 - FileCreate
+    12 - RegistryEvent (Create/Delete)
+    13 - RegistryEvent (Value Set)
+    15 - FileCreateStreamHash (ADS detection)
+    22 - DNSEvent
+-->
+
+<Sysmon schemaversion="4.90">
+
+  <HashAlgorithms>SHA256,IMPHASH</HashAlgorithms>
+  <CheckRevocation>False</CheckRevocation>
+
+  <EventFiltering>
+
+    <!-- ================================================================
+         EVENT ID 1 — Process Creation
+         Capture almost everything. Exclude known-clean high-volume noise.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude">
+
+        <!-- Exclude common system noise that isn't security-relevant -->
+        <Image condition="is">C:\Windows\System32\backgroundTaskHost.exe</Image>
+        <Image condition="is">C:\Windows\System32\RuntimeBroker.exe</Image>
+        <Image condition="is">C:\Windows\System32\SearchIndexer.exe</Image>
+        <Image condition="end with">svchost.exe</Image>
+
+        <!-- Antivirus update processes (adjust for your AV) -->
+        <Image condition="contains">MpCmdRun</Image>
+
+      </ProcessCreate>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 3 — Network Connections
+         Log outbound connections. Exclude common benign traffic.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="exclude">
+
+        <!-- Exclude loopback -->
+        <DestinationIp condition="is">127.0.0.1</DestinationIp>
+        <DestinationIp condition="is">::1</DestinationIp>
+
+        <!-- Exclude known-good Microsoft services (OCSP, Windows Update, etc.) -->
+        <DestinationHostname condition="end with">microsoft.com</DestinationHostname>
+        <DestinationHostname condition="end with">windowsupdate.com</DestinationHostname>
+
+        <!-- Exclude browser traffic on standard ports — too much noise -->
+        <!-- Remove these if you want to catch browser-based C2 -->
+        <Image condition="end with">chrome.exe</Image>
+        <Image condition="end with">firefox.exe</Image>
+        <Image condition="end with">msedge.exe</Image>
+
+      </NetworkConnect>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 7 — Image Loaded (DLL)
+         Capture DLL loads by high-interest processes only.
+         Full DLL logging is extremely noisy — filter aggressively.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <ImageLoad onmatch="include">
+
+        <!-- Watch for unsigned DLLs loaded by PowerShell or cmd -->
+        <Image condition="end with">powershell.exe</Image>
+        <Image condition="end with">cmd.exe</Image>
+        <Image condition="end with">wscript.exe</Image>
+        <Image condition="end with">cscript.exe</Image>
+        <Image condition="end with">mshta.exe</Image>
+
+        <!-- Office macro targets -->
+        <Image condition="end with">WINWORD.EXE</Image>
+        <Image condition="end with">EXCEL.EXE</Image>
+
+      </ImageLoad>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 8 — CreateRemoteThread
+         Always interesting — process injection technique.
+         Log all; almost never legitimate.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <CreateRemoteThread onmatch="exclude">
+        <!-- Only exclude known-clean injection (e.g., AV products) -->
+        <SourceImage condition="is">C:\Program Files\Windows Defender\MsMpEng.exe</SourceImage>
+      </CreateRemoteThread>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 10 — ProcessAccess
+         Capture credential dumping attempts (lsass access).
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <ProcessAccess onmatch="include">
+        <!-- LSASS — target of Mimikatz and similar tools -->
+        <TargetImage condition="end with">lsass.exe</TargetImage>
+      </ProcessAccess>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 11 — File Create
+         Only watch high-interest directories and extensions.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="include">
+
+        <!-- Executables and scripts dropped anywhere -->
+        <TargetFilename condition="end with">.exe</TargetFilename>
+        <TargetFilename condition="end with">.dll</TargetFilename>
+        <TargetFilename condition="end with">.ps1</TargetFilename>
+        <TargetFilename condition="end with">.bat</TargetFilename>
+        <TargetFilename condition="end with">.vbs</TargetFilename>
+        <TargetFilename condition="end with">.hta</TargetFilename>
+
+        <!-- Startup/persistence directories -->
+        <TargetFilename condition="contains">Startup</TargetFilename>
+        <TargetFilename condition="contains">\Tasks\</TargetFilename>
+
+        <!-- Temp directories — common malware drop zone -->
+        <TargetFilename condition="contains">\AppData\Local\Temp\</TargetFilename>
+        <TargetFilename condition="contains">\Windows\Temp\</TargetFilename>
+
+      </FileCreate>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 12/13 — Registry Events
+         Persistence and defense evasion commonly involve registry writes.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <RegistryEvent onmatch="include">
+
+        <!-- Run key persistence -->
+        <TargetObject condition="contains">SOFTWARE\Microsoft\Windows\CurrentVersion\Run</TargetObject>
+        <TargetObject condition="contains">SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce</TargetObject>
+
+        <!-- ASEP (Auto-Start Extensibility Points) -->
+        <TargetObject condition="contains">SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon</TargetObject>
+        <TargetObject condition="contains">SYSTEM\CurrentControlSet\Services</TargetObject>
+
+      </RegistryEvent>
+    </RuleGroup>
+
+    <!-- ================================================================
+         EVENT ID 22 — DNS Query
+         Capture all DNS — useful for detecting C2 domain lookups.
+         High volume but valuable. Filter per-process if too noisy.
+         ================================================================ -->
+    <RuleGroup name="" groupRelation="or">
+      <DnsQuery onmatch="exclude">
+        <!-- Exclude browser DNS (very high volume) — re-enable for C2 hunting -->
+        <Image condition="end with">chrome.exe</Image>
+        <Image condition="end with">firefox.exe</Image>
+        <Image condition="end with">msedge.exe</Image>
+      </DnsQuery>
+    </RuleGroup>
+
+  </EventFiltering>
+
+</Sysmon>

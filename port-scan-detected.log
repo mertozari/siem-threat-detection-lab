@@ -1,0 +1,81 @@
+# Sample Log: Port Scan Detection
+# Source: Microsoft-Windows-Sysmon/Operational (EID 3 — Network Connection)
+# Captured during Nmap SYN scan simulation from Ubuntu VM (192.168.56.20)
+# Scan command: sudo nmap -sS -p 1-1000 192.168.56.10
+
+---
+
+# Sysmon EID 3 fires repeatedly as the scanner probes each port.
+# The following are representative events from the burst.
+
+Sysmon Event[1]:
+  TimeCreated: 2025-10-14T22:30:01.123Z
+  EventID: 3
+  Image: System
+  SourceIp: 192.168.56.20
+  SourcePort: 51024
+  DestinationIp: 192.168.56.10
+  DestinationPort: 22
+  Protocol: tcp
+  Initiated: false
+
+Sysmon Event[2]:
+  TimeCreated: 2025-10-14T22:30:01.127Z
+  EventID: 3
+  SourceIp: 192.168.56.20
+  DestinationPort: 80
+
+Sysmon Event[3]:
+  TimeCreated: 2025-10-14T22:30:01.131Z
+  DestinationPort: 135
+
+Sysmon Event[4]:
+  TimeCreated: 2025-10-14T22:30:01.134Z
+  DestinationPort: 139
+
+Sysmon Event[5]:
+  TimeCreated: 2025-10-14T22:30:01.138Z
+  DestinationPort: 443
+
+# ... (continues through port 1000 in ~2 seconds) ...
+
+---
+
+# Wazuh Alert (fires after 15th connection from same source in 30s):
+{
+  "timestamp": "2025-10-14T22:30:01.250+0000",
+  "rule": {
+    "id": "100010",
+    "level": 10,
+    "description": "Possible port scan from 192.168.56.20 — 15+ connections in 30 seconds",
+    "groups": ["network", "recon", "port_scan", "windows"],
+    "mitre": { "id": ["T1046"], "tactic": ["Discovery"] }
+  },
+  "agent": { "id": "001", "name": "windows-endpoint", "ip": "192.168.56.10" },
+  "data": {
+    "win": {
+      "eventdata": {
+        "sourceIp": "192.168.56.20",
+        "destinationIp": "192.168.56.10",
+        "protocol": "tcp"
+      }
+    }
+  }
+}
+
+---
+
+# Wireshark Cross-Reference (filter: tcp.flags.syn==1 && tcp.flags.ack==0):
+# Confirms SYN-only packets arriving from 192.168.56.20 in rapid sequence.
+# No SYN-ACK responses on closed ports → RST returned by Windows.
+# Open ports show SYN → SYN-ACK → RST (scanner doesn't complete handshake).
+#
+# Open ports identified by Nmap: 135 (RPC), 139 (NetBIOS), 445 (SMB), 3389 (RDP)
+# These match expected Windows 10 defaults.
+
+# Analysis notes:
+# - 1000-port scan completed in ~2 seconds — definitively a scanner, not organic traffic
+# - Source is our lab Ubuntu VM (192.168.56.20) — confirmed expected behavior
+# - Rule fired after 15 connection events, well within the burst
+# - Wireshark capture provides packet-level confirmation of Sysmon events
+# - In a real environment: investigate the source IP, check if it's an authorized scanner

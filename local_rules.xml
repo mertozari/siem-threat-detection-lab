@@ -1,0 +1,231 @@
+<!--
+  Custom Wazuh Detection Rules — SIEM Threat Detection Lab
+  File: /var/ossec/etc/rules/local_rules.xml
+  
+  Rules in the 100000+ ID range are reserved for local/custom rules.
+  Built-in Wazuh rules use IDs below 100000.
+  
+  Severity scale: 1 (info) → 15 (critical)
+  Rules below level 7 are not shown as alerts in the dashboard by default.
+  
+  After editing this file, run:
+    sudo /var/ossec/bin/ossec-logtest   (test syntax and matching)
+    sudo systemctl restart wazuh-manager
+-->
+
+<group name="local,custom,">
+
+  <!-- ==============================================================
+       GROUP: Authentication Attacks
+       ============================================================== -->
+
+  <!--
+    Rule 100001: Wrapper on Wazuh's built-in Windows failed logon rule.
+    Elevates visibility for failed logons — parent rule for 100002.
+  -->
+  <rule id="100001" level="5">
+    <if_sid>18152</if_sid>
+    <description>Windows authentication failure (EID 4625)</description>
+    <group>authentication_failure,windows,</group>
+  </rule>
+
+  <!--
+    Rule 100002: Brute-force detection.
+    Fires when 5+ failed logons from the same source IP occur within 2 minutes.
+    Uses Wazuh's built-in frequency correlation.
+  -->
+  <rule id="100002" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100001</if_matched_sid>
+    <same_source_ip />
+    <description>Possible brute-force: $(win.eventdata.targetUserName) — 5+ failed logons in 2 min from $(win.eventdata.ipAddress)</description>
+    <group>authentication_failure,brute_force,windows,pci_dss_10.2.4,pci_dss_10.2.5,</group>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!--
+    Rule 100008: Account lockout detection.
+    EID 4740 = user account locked out — often a result of a brute-force.
+  -->
+  <rule id="100008" level="11">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">^4740$</field>
+    <description>User account locked out: $(win.eventdata.targetUserName)</description>
+    <group>authentication_failure,account_lockout,windows,</group>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+
+  <!-- ==============================================================
+       GROUP: Suspicious Execution
+       ============================================================== -->
+
+  <!--
+    Rule 100003: Suspicious PowerShell — encoded commands or download cradles.
+    Matches Sysmon EID 1 process creation events for powershell.exe
+    with known obfuscation/download patterns in the command line.
+    
+    PCRE2 pattern breakdown:
+      (?i)              = case-insensitive
+      -enc              = short form of -EncodedCommand
+      -EncodedCommand   = full flag
+      IEX               = Invoke-Expression (inline code execution)
+      Invoke-Expression = same, spelled out
+      downloadstring    = .DownloadString() method on WebClient/WebRequest
+      WebClient         = System.Net.WebClient (download object)
+      Net.WebRequest    = alternative download object
+  -->
+  <rule id="100003" level="12">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)powershell\.exe</field>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(-enc\b|-EncodedCommand|IEX|Invoke-Expression|downloadstring|WebClient|Net\.WebRequest)</field>
+    <description>Suspicious PowerShell: encoded command or download cradle in process by $(win.eventdata.user)</description>
+    <group>attack,execution,powershell,windows,</group>
+    <mitre>
+      <id>T1059.001</id>
+    </mitre>
+  </rule>
+
+  <!--
+    Rule 100004: Office application spawning a shell.
+    WINWORD/EXCEL/POWERPNT spawning cmd, PowerShell, wscript, etc.
+    is a strong indicator of a malicious macro or document exploit.
+    Very low false-positive rate in most environments.
+  -->
+  <rule id="100004" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.parentImage" type="pcre2">(?i)(WINWORD|EXCEL|POWERPNT|OUTLOOK|ONENOTE)\.exe</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)(cmd|powershell|wscript|cscript|mshta|regsvr32|rundll32)\.exe</field>
+    <description>Office spawned shell: $(win.eventdata.parentImage) → $(win.eventdata.image) — possible malicious macro</description>
+    <group>attack,execution,initial_access,windows,</group>
+    <mitre>
+      <id>T1566.001</id>
+      <id>T1059</id>
+    </mitre>
+  </rule>
+
+  <!--
+    Rule 100011: Execution from temp directory.
+    Malware commonly drops and runs from %TEMP% or AppData\Local\Temp.
+    Legitimate installers sometimes do this too — check the binary name.
+  -->
+  <rule id="100011" level="9">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.image" type="pcre2">(?i)(\\AppData\\Local\\Temp\\|\\Windows\\Temp\\)</field>
+    <description>Process executed from temp directory: $(win.eventdata.image)</description>
+    <group>attack,execution,windows,</group>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+  </rule>
+
+  <!-- ==============================================================
+       GROUP: Account Management
+       ============================================================== -->
+
+  <!--
+    Rule 100005: New local user account created (EID 4720).
+    Layer on top of Wazuh's built-in rule for visibility.
+  -->
+  <rule id="100005" level="7">
+    <if_sid>18153</if_sid>
+    <description>New user account created: $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName)</description>
+    <group>account_management,windows,</group>
+    <mitre>
+      <id>T1136.001</id>
+    </mitre>
+  </rule>
+
+  <!--
+    Rule 100006: User added to local Administrators group (EID 4732).
+    Privilege escalation indicator — accounts shouldn't be added to
+    Administrators without a change request in managed environments.
+  -->
+  <rule id="100006" level="10">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">^4732$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)administrators</field>
+    <description>User added to local Administrators group: $(win.eventdata.memberName)</description>
+    <group>account_management,privilege_escalation,windows,</group>
+    <mitre>
+      <id>T1078.001</id>
+    </mitre>
+  </rule>
+
+  <!-- ==============================================================
+       GROUP: Persistence
+       ============================================================== -->
+
+  <!--
+    Rule 100007: New Windows service installed (EID 7045).
+    Malware frequently installs as a service for persistence.
+    Legitimate installs happen too — correlate with recent software changes.
+  -->
+  <rule id="100007" level="11">
+    <if_group>windows</if_group>
+    <field name="win.system.eventID">^7045$</field>
+    <description>New service installed: $(win.eventdata.serviceName) — verify if expected</description>
+    <group>persistence,windows,</group>
+    <mitre>
+      <id>T1543.003</id>
+    </mitre>
+  </rule>
+
+  <!-- ==============================================================
+       GROUP: Network Reconnaissance
+       ============================================================== -->
+
+  <!--
+    Rule 100009: Individual Sysmon network connection (parent for 100010).
+    Low severity — just logs outbound connections for correlation.
+  -->
+  <rule id="100009" level="3">
+    <if_group>sysmon_event3</if_group>
+    <description>Network connection: $(win.eventdata.image) → $(win.eventdata.destinationIp):$(win.eventdata.destinationPort)</description>
+    <group>network,sysmon,windows,</group>
+  </rule>
+
+  <!--
+    Rule 100010: Port scan detection — frequency rule.
+    If the same source IP generates 15+ network connection events in
+    30 seconds, it's likely a port scanner.
+    
+    Limitation: slow scans evade this. A source diversity approach
+    (tracking unique ports per IP) would be more robust but requires
+    custom active-response or external correlation.
+  -->
+  <rule id="100010" level="10" frequency="15" timeframe="30">
+    <if_matched_sid>100009</if_matched_sid>
+    <same_source_ip />
+    <description>Possible port scan from $(win.eventdata.sourceIp) — 15+ connections in 30 seconds</description>
+    <group>network,recon,port_scan,windows,</group>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!-- ==============================================================
+       GROUP: Credential Theft
+       ============================================================== -->
+
+  <!--
+    Rule 100012: LSASS memory access — potential credential dumping.
+    Sysmon EID 10 fires when a process opens a handle to lsass.exe.
+    Tools like Mimikatz, procdump targeting lsass, and Task Manager
+    all generate this. Task Manager is a false positive — exclude it
+    if it's too noisy.
+  -->
+  <rule id="100012" level="14">
+    <if_group>sysmon_event10</if_group>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)lsass\.exe</field>
+    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)(taskmgr|csrss|wininit|lsm|svchost)\.exe</field>
+    <description>Possible credential dumping: $(win.eventdata.sourceImage) accessed lsass.exe</description>
+    <group>attack,credential_access,windows,</group>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+</group>

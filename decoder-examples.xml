@@ -1,0 +1,51 @@
+<!--
+  Wazuh Decoder Reference — SIEM Threat Detection Lab
+  File: configs/wazuh/decoder-examples.xml
+  
+  This file is for REFERENCE only — not deployed to the manager.
+  Wazuh ships with decoders for Windows Event Channels already.
+  These examples show how custom decoders work if you ever need
+  to parse a non-standard log format.
+  
+  Decoders sit before rules in the pipeline:
+    Raw Log → Decoder (parse fields) → Rule (match conditions) → Alert
+-->
+
+<!--
+  Example 1: Custom application log decoder
+  
+  Imagine your app writes logs like:
+    2025-10-14 22:30:01 [WARN] user=jdoe action=export_all_users src=192.168.1.50
+  
+  This decoder extracts the fields so rules can match on them.
+-->
+<decoder name="custom-app">
+  <prematch>^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[</prematch>
+  <regex>^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\] user=(\S+) action=(\S+) src=(\S+)</regex>
+  <order>timestamp, log_level, user, action, src_ip</order>
+</decoder>
+
+<!--
+  Example 2: SSH failed login decoder (for reference — Wazuh has this built in)
+  
+  Matches lines like:
+    Failed password for invalid user admin from 10.0.0.5 port 22 ssh2
+-->
+<decoder name="sshd-failed-example">
+  <prematch>^Failed password for</prematch>
+  <regex>^Failed password for (?:invalid user )?(\S+) from (\S+) port (\d+)</regex>
+  <order>user, src_ip, src_port</order>
+</decoder>
+
+<!--
+  How to test a decoder against a sample log line:
+  
+  On the Wazuh manager:
+    sudo /var/ossec/bin/ossec-logtest
+  
+  Then paste a sample log line and press Enter.
+  Wazuh will show which decoder matched and what fields were extracted,
+  followed by which rule (if any) the decoded event matches.
+  
+  This is the primary debugging tool for decoder and rule development.
+-->

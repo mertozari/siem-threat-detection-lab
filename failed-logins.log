@@ -1,0 +1,104 @@
+# Sample Log: Failed Login Attempts
+# Source: Windows Security Event Log (EID 4625)
+# Captured during brute-force simulation on 2025-10-14
+# These are representative samples — field values match real Windows event structure
+
+---
+
+Event[1]:
+  TimeCreated: 2025-10-14T21:43:05.881Z
+  EventID: 4625
+  Level: Audit Failure
+  Channel: Security
+  Computer: WINDOWS-ENDPOINT
+
+  Subject.SecurityID: S-1-5-18
+  Subject.AccountName: WINDOWS-ENDPOINT$
+  Subject.AccountDomain: WORKGROUP
+  Subject.LogonID: 0x3E7
+
+  LogonType: 3
+  AccountName: pentestuser_482
+  AccountDomain: WORKGROUP
+  FailureReason: Unknown user name or bad password.
+  Status: 0xC000006D
+  SubStatus: 0xC0000064
+  ProcessName: NtLmSsp
+  WorkstationName: WINDOWS-ENDPOINT
+  SourceNetworkAddress: 127.0.0.1
+  SourcePort: 0
+
+---
+
+Event[2]:
+  TimeCreated: 2025-10-14T21:43:08.112Z
+  EventID: 4625
+  Level: Audit Failure
+  Channel: Security
+  Computer: WINDOWS-ENDPOINT
+
+  LogonType: 3
+  AccountName: pentestuser_482
+  AccountDomain: WORKGROUP
+  FailureReason: Unknown user name or bad password.
+  Status: 0xC000006D
+  SubStatus: 0xC0000064
+  SourceNetworkAddress: 127.0.0.1
+
+---
+
+Event[3]:
+  TimeCreated: 2025-10-14T21:43:11.394Z
+  EventID: 4625
+  [... same pattern ...]
+  SourceNetworkAddress: 127.0.0.1
+
+---
+
+Event[4]:
+  TimeCreated: 2025-10-14T21:43:14.607Z
+  EventID: 4625
+  [... same pattern ...]
+  SourceNetworkAddress: 127.0.0.1
+
+---
+
+Event[5]:
+  TimeCreated: 2025-10-14T21:43:17.822Z
+  EventID: 4625
+  [... same pattern ...]
+  SourceNetworkAddress: 127.0.0.1
+
+  # ^^^ This is the 5th event. Wazuh rule 100002 fires here.
+  # Alert: "Possible brute-force: pentestuser_482 — 5+ failed logons in 2 min"
+
+---
+
+# Wazuh Alert Generated (JSON):
+{
+  "timestamp": "2025-10-14T21:43:18.001+0000",
+  "rule": {
+    "id": "100002",
+    "level": 10,
+    "description": "Possible brute-force: pentestuser_482 — 5+ failed logons in 2 min from 127.0.0.1",
+    "groups": ["authentication_failure", "brute_force", "windows"]
+  },
+  "agent": { "id": "001", "name": "windows-endpoint", "ip": "192.168.56.10" },
+  "data": {
+    "win": {
+      "eventdata": {
+        "targetUserName": "pentestuser_482",
+        "logonType": "3",
+        "status": "0xC000006D",
+        "subStatus": "0xC0000064",
+        "ipAddress": "127.0.0.1"
+      }
+    }
+  }
+}
+
+# Analysis notes:
+# - SubStatus 0xC0000064 = account does not exist (not wrong password)
+# - LogonType 3 = network logon (SMB)
+# - All 5 failures from same source IP — correct correlation by rule 100002
+# - Wazuh correctly identified the frequency pattern within the 120s timeframe
